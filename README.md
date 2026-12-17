@@ -8,7 +8,7 @@ For each modified file you are about to commit, the hook compares the staged con
 
 ## Install
 
-Requirements: git and Python 3.8 or newer (tested with 3.14). Git runs hooks with its own `sh`, also on Windows (Git for Windows), so the hook file works there too; run the commands below in a POSIX shell such as Git Bash.
+Requirements: git and Python 3.11 or newer (tested with 3.11, 3.12 and 3.14; older versions are untested). Git runs hooks with its own `sh`, also on Windows (Git for Windows), so the hook file works there too; run the commands below in a POSIX shell such as Git Bash.
 
 First check whether the repository already has a hook: `ls YOUR_REPO/.git/hooks/pre-commit`.
 
