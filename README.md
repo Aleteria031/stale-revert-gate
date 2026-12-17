@@ -1,16 +1,18 @@
 # stale-revert-gate
 
-A git `pre-commit` hook that warns when a commit would silently undo recent work.
+A git `pre-commit` hook that warns, or optionally blocks, when a staged file is byte-for-byte identical to an older revision of itself, which usually means a commit is about to silently undo recent work.
 
-When several writers share one working tree (people, AI coding agents, scripts), one of them can stage a file it read a while ago. The commit succeeds, but it replaces the file with an older version and every change made since then is gone from `HEAD`. Nothing fails, and the working tree may still look fine.
+When several writers share one working tree (people, AI coding agents, scripts), one of them can stage a copy of a file it read a while ago. The commit succeeds with no error or conflict, but it replaces the file with that older version, and every change made to the file since then disappears from `HEAD`. Nobody notices until someone looks at `git show HEAD:<file>`.
 
-This hook checks each modified file you are about to commit. If the staged content is byte-for-byte identical to an earlier revision of the same file (and different from `HEAD`), it prints which file and which revision it would revert to. By default it only warns; in block mode it rejects the commit.
-
-It is one Python file using only the standard library. It does not guess, merge or edit anything: the only signal is an exact match between blob ids.
+For each modified file you are about to commit, the hook compares the staged content with the last 20 committed revisions of the same file. If it matches one of them exactly (and differs from `HEAD`), it prints the file and the revision it would revert to. By default it only warns; in block mode it rejects the commit. The comparison uses git blob ids (the hash of a file's content), so there are no thresholds or guesses, and the hook never edits or merges anything. It is one Python file using only the standard library.
 
 ## Install
 
-Requirements: git and Python 3.8 or newer (tested with 3.14).
+Requirements: git and Python 3.8 or newer (tested with 3.14). Git runs hooks with its own `sh`, also on Windows (Git for Windows), so the hook file works there too; run the commands below in a POSIX shell such as Git Bash.
+
+First check whether the repository already has a hook: `ls YOUR_REPO/.git/hooks/pre-commit`.
+
+If it does not:
 
 ```
 git clone https://github.com/Aleteria031/stale-revert-gate.git
@@ -19,7 +21,13 @@ cp stale-revert-gate/examples/pre-commit   YOUR_REPO/.git/hooks/pre-commit
 chmod +x YOUR_REPO/.git/hooks/pre-commit
 ```
 
-If the repository already has a `pre-commit` hook, keep it and add one line to it instead: `python3 "$(git rev-parse --git-path hooks)/stale_revert_gate.py" || exit 1`. If you use `core.hooksPath`, copy both files into that directory.
+If it does, copy only `stale_revert_gate.py` into `YOUR_REPO/.git/hooks/` and add this line to the existing hook (use `python` instead of `python3` if that is your interpreter's name):
+
+```
+python3 .git/hooks/stale_revert_gate.py || exit 1
+```
+
+Git runs hooks from the top of the working tree, so the relative path works. If you set `core.hooksPath`, copy the files into that directory instead and change the path in the line above to match.
 
 ## Usage
 
@@ -32,19 +40,26 @@ The hook runs on every `git commit`. On a hit, warn mode prints a message like t
   If you intended this revert, set `STALE_REVERT_OK=1` to bypass the check.
 ```
 
-Settings (environment variables read by the hook):
+Environment variables:
 
-| Variable | Effect |
-|---|---|
-| `STALE_REVERT_MODE=block` | reject the commit on a hit (exit 1) |
-| `STALE_REVERT_OK=1` | skip the check for this commit, e.g. `STALE_REVERT_OK=1 git commit ...` |
-| `STALE_REVERT_PYTHON` | interpreter to use (default: `python3`, then `python`) |
-| `STALE_REVERT_GATE` | path to `stale_revert_gate.py` (default: next to the hook) |
+| Variable | Read by | Effect |
+|---|---|---|
+| `STALE_REVERT_MODE=block` | script | reject the commit on a hit (exit 1) |
+| `STALE_REVERT_OK=1` | script | skip the check for this commit |
+| `STALE_REVERT_PYTHON` | `examples/pre-commit` only | interpreter to use (default: `python3`, then `python`) |
+| `STALE_REVERT_GATE` | `examples/pre-commit` only | path to `stale_revert_gate.py` (default: next to the hook) |
 
-You can also run the script by hand inside a repository with staged changes:
+To make block mode permanent for a repository, add `export STALE_REVERT_MODE=block` near the top of `.git/hooks/pre-commit`.
+
+To bypass the check for one commit:
+
+- POSIX shell or Git Bash: `STALE_REVERT_OK=1 git commit -m "..."`
+- PowerShell: `$env:STALE_REVERT_OK = "1"; git commit -m "..."; Remove-Item Env:STALE_REVERT_OK`
+
+You can also run the script by hand from the top of a repository with staged changes:
 
 ```
-python stale_revert_gate.py [--block] [--depth N]
+python3 .git/hooks/stale_revert_gate.py [--block] [--depth N]
 ```
 
 `--depth N` sets how many past revisions of each file are compared (default 20).
@@ -53,19 +68,22 @@ python stale_revert_gate.py [--block] [--depth N]
 
 ```
 cd stale-revert-gate
-python test_stale_revert_gate.py
+python3 test_stale_revert_gate.py
 ```
 
-It builds throwaway repositories in a temporary directory and checks nine cases: a revert, new content, a new file and the bypass in block mode; warn mode; block mode set by environment variable; and three real `git commit` runs through `examples/pre-commit` (warn, block, clean commit). It then applies three deliberate bugs to a copy of the script (never match, always match, ignore the mode) and confirms each one makes the expected cases fail. Exit code 0 means all cases passed and all three bugs were caught; 2 means the test harness itself no longer matches the script.
+It builds throwaway repositories in a temporary directory and checks nine cases: a revert, new content, a new file and the bypass in block mode; warn mode; block mode set by environment variable; and three real `git commit` runs through `examples/pre-commit` (warn, block, clean commit). It then applies three deliberate bugs to a copy of the script (never match, always match, ignore the mode) and confirms that each one makes the expected cases fail.
+
+Exit codes: 0 means every case passed and every deliberate bug was caught; 1 means a case failed; 2 means a deliberate bug was not caught as expected, or the test could not find the line it modifies (the test no longer fits the script).
 
 ## Limitations
 
-- **Intended reverts look the same as accidents.** Reverting a commit, re-applying a change someone else removed, or deleting a block you added earlier all produce a file identical to an older revision. The hook cannot tell these apart, which is why warn mode is the default. Use `STALE_REVERT_OK=1` for those commits in block mode.
-- **How often it fires in ordinary repositories.** Replaying the rule over the last 500 commits of three public Python projects (pallets/flask, psf/requests, encode/httpx; 1,500 commits, 3,621 file changes) gave 30 commits with a hit, about 2%. 14 were clearly intended (explicit reverts, re-applied changes, removed temporary pins or workarounds); the other 16 could not be classified from the commit message (version, dependency, link and formatting changes); none was confirmed as an accidental stale overwrite. These projects use pull requests and do not share a working tree, so they say nothing about how well the hook catches the accident it targets. In the author's own multi-agent repository (181 files, last 200 revisions each), the rule matched only the one real incident and its later re-application. Block mode makes sense for repositories where several writers commit from the same working tree.
+- **Intended reverts look the same as accidents.** Reverting a commit, re-applying a change someone else removed, or deleting a block you added earlier all produce a file identical to an older revision. The hook cannot tell these apart, which is why warn mode is the default. In block mode, use `STALE_REVERT_OK=1` for those commits.
+- **How often it fires in ordinary repositories.** Replaying the rule with the default depth of 20 over the last 500 commits of three public Python projects (pallets/flask, psf/requests, encode/httpx; 1,500 commits, 3,621 file changes) gave 30 commits with a hit, about 2%. 14 were clearly intended (explicit reverts, re-applied changes, removed temporary pins or workarounds); the other 16 could not be classified from the commit message (version, dependency, link and formatting changes); none was confirmed as an accidental stale overwrite. This measures how often the hook speaks up when nothing is wrong. It does not measure how many real accidents it catches: these projects use pull requests and do not share a working tree, so the accident it targets is unlikely to occur in them.
+- **Where it came from.** The hook was written after a real incident in the author's repository, where several agents commit from one working tree. A retrospective scan there (181 files, the last 200 revisions of each) found the rule matching only that incident and its later re-application. That is a single repository and a single incident, not a detection rate. The author's suggestion is to start in warn mode and switch to block mode only if several writers commit from the same working tree and the warnings stay rare.
 - Only modified files are checked. New and deleted files are not.
 - Only the last `--depth` revisions of each file are compared.
 - A stale copy that was edited before committing differs from every past revision and is not detected.
-- If git cannot be read (for example, a broken repository), the hook prints why and lets the commit through.
+- If the hook cannot read the staged changes or a file's history from git (for example, a git command fails), it prints why and lets the commit through.
 
 ## Related tools
 
