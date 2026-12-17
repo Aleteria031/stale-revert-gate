@@ -1,0 +1,13 @@
+#!/bin/sh
+# stale-revert-gate pre-commit hook.
+# Install: copy this file and stale_revert_gate.py into .git/hooks/, then make this file executable.
+#   STALE_REVERT_GATE   path to stale_revert_gate.py (default: next to this hook)
+#   STALE_REVERT_PYTHON Python interpreter (default: python3, then python)
+#   STALE_REVERT_MODE   set to "block" to reject the commit on a hit (default: warn only)
+#   STALE_REVERT_OK     set to "1" to skip the check for one commit
+GATE="${STALE_REVERT_GATE:-$(dirname "$0")/stale_revert_gate.py}"
+PY="${STALE_REVERT_PYTHON:-}"
+if [ -z "$PY" ]; then
+  if command -v python3 >/dev/null 2>&1 && python3 -c "" >/dev/null 2>&1; then PY=python3; else PY=python; fi
+fi
+exec "$PY" "$GATE"
